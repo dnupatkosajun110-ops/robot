@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บังคับหุ่นยนต์ R4</title>
+<style>
+:root{color-scheme:light;--bg:#e8eef0;--ink:#12343b;--key:#fff;--on:#ffb000;--stop:#c93426}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10272c;--ink:#e8f1f2;--key:#1c3d44}}
+body{margin:0;padding:24px;background:var(--bg);color:var(--ink);font-family:"Leelawadee UI",Tahoma,sans-serif;text-align:center}
+button{font:inherit;color:var(--ink);background:var(--key);border:2px solid var(--ink);border-radius:12px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#connect{padding:10px 24px}
+#pad{display:grid;grid-template-columns:repeat(3,96px);grid-auto-rows:96px;gap:10px;justify-content:center;margin:24px 0}
+#pad button{font-size:28px;box-shadow:0 5px 0 var(--ink)}
+#pad button.on{background:var(--on);color:#000;transform:translateY(5px);box-shadow:none}
+#pad [data-c=S]{background:var(--stop);color:#fff;font-size:20px}
+input{width:260px;accent-color:var(--on)}
+</style>
+</head>
+<body>
+<h1>บังคับหุ่นยนต์</h1>
+<button id="connect">เชื่อมต่อ R4-Robot</button>
+<p id="status" role="status">ยังไม่ได้เชื่อมต่อ</p>
+<div id="pad">
+  <button data-c="G">↖</button><button data-c="F">▲<br>W</button><button data-c="I">↗</button>
+  <button data-c="L">◀ A</button><button data-c="S">หยุด</button><button data-c="R">D ▶</button>
+  <button data-c="H">↙</button><button data-c="B">S<br>▼</button><button data-c="J">↘</button>
+</div>
+<label>ความเร็ว<br><input id="speed" type="range" min="0" max="9" value="5"></label>
+<p>กดค้างเพื่อวิ่ง ปล่อยเพื่อหยุด ใช้ปุ่ม WASD หรือลูกศร และ Spacebar เพื่อหยุด</p>
+<script>
+const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const $ = id => document.getElementById(id);
+let rx = null, queue = Promise.resolve();
+
+// ส่งทีละคำสั่งตามลำดับ
+function send(c) {
+  queue = queue.then(() => rx && rx.writeValue(new TextEncoder().encode(c)))
+               .catch(e => $('status').textContent = 'ส่งไม่สำเร็จ: ' + e.message);
+}
+
+$('connect').onclick = async () => {
+  if (!navigator.bluetooth) {
+    $('status').textContent = 'เบราว์เซอร์นี้ใช้ Bluetooth ไม่ได้ ให้เปิดด้วย Chrome หรือ Edge';
+    return;
+  }
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE] }, { name: 'R4-Robot' }],
+      optionalServices: [SERVICE]
+    });
+    $('status').textContent = 'กำลังเชื่อมต่อ...';
+    device.ongattserverdisconnected = () => { rx = null; $('status').textContent = 'หลุดการเชื่อมต่อ กดเชื่อมต่ออีกครั้ง'; };
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    rx = await service.getCharacteristic(RX);
+    send($('speed').value);
+    $('status').textContent = 'เชื่อมต่อแล้ว';
+  } catch (e) {
+    $('status').textContent = 'เชื่อมต่อไม่สำเร็จ: ' + e.message;
+  }
+};
+
+let active = null;
+function move(c) {
+  if (c === active) return;
+  active = c;
+  document.querySelectorAll('#pad button').forEach(b => b.classList.toggle('on', b.dataset.c === c));
+  send(c || 'S');
+}
+
+document.querySelectorAll('#pad button').forEach(b => {
+  b.onpointerdown = () => move(b.dataset.c);
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => { if (active === b.dataset.c) move(null); };
+});
+
+// ใช้ e.code จึงกดได้แม้แป้นพิมพ์เป็นภาษาไทย
+const keys = { KeyW:'F', ArrowUp:'F', KeyS:'B', ArrowDown:'B', KeyA:'L', ArrowLeft:'L', KeyD:'R', ArrowRight:'R', Space:'S' };
+let held = [];
+addEventListener('keydown', e => {
+  const c = keys[e.code];
+  if (!c) return;
+  e.preventDefault();
+  if (!held.includes(e.code)) held.push(e.code);
+  move(c);
+});
+addEventListener('keyup', e => {
+  if (!keys[e.code]) return;
+  held = held.filter(k => k !== e.code);
+  move(held.length ? keys[held[held.length - 1]] : null);
+});
+addEventListener('blur', () => { held = []; move(null); });
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden) move(null); });
+
+$('speed').onchange = e => { send(e.target.value); e.target.blur(); };
+</script>
+</body>
+</html>
